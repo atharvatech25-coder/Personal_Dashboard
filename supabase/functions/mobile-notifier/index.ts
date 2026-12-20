@@ -55,14 +55,16 @@ Deno.serve(async () => {
           channel: 'ntfy',
         });
         if (!insErr) {
-          await fetch(`https://ntfy.sh/${encodeURIComponent(cfg.ntfy_topic)}`, {
+          await fetch('https://ntfy.sh/', {
             method: 'POST',
-            headers: {
-              Title: `Session in 15m: ${s.session_name}`,
-              Priority: 'high',
-              Tags: 'rocket,alarm_clock',
-            },
-            body: `${s.session_type} · ${s.topic} (${s.duration})`,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              topic: cfg.ntfy_topic,
+              title: `⏰ Session in 15m: ${s.session_name}`,
+              message: `${s.session_type} · ${s.topic} (${s.duration})`,
+              priority: 4,
+              tags: ['rocket', 'alarm_clock'],
+            }),
           });
           sent++;
         }
