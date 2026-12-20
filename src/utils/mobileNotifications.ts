@@ -103,6 +103,9 @@ export async function dispatchLocalMobileNotification(
 /**
  * Send background mobile push notification via ntfy.sh (free iOS & Android app).
  * Works even when browser/laptop is closed once user subscribes to their private topic.
+ *
+ * Uses JSON payload (never non-ASCII HTTP headers, avoiding browser ISO-8859-1 Fetch errors)
+ * and routes through same-origin /api/notify when available to avoid ntfy.sh Origin blocks.
  */
 export async function sendNtfyMobilePush(
   topic: string,
@@ -114,17 +117,40 @@ export async function sendNtfyMobilePush(
   if (!cleanTopic || cleanTopic.length < 6) {
     return { ok: false, error: 'Topic must be at least 6 alphanumeric/dash characters.' };
   }
+
+  const safeTitle = sanitizeText(title, 140) || 'Roadmap 2027 Alert';
+  const safeMessage = sanitizeText(message, 1000) || 'Study session update';
+  const jsonBody = JSON.stringify({
+    topic: cleanTopic,
+    title: safeTitle,
+    message: safeMessage,
+    priority: priority === 'high' ? 4 : 3,
+    tags: ['rocket', 'bell'],
+  });
+
   try {
-    const res = await fetch(`https://ntfy.sh/${encodeURIComponent(cleanTopic)}`, {
+    // 1. Prefer same-origin /api/notify relay (Vite dev/preview middleware or Vercel Function)
+    //    so ntfy.sh does not reject the browser Origin header and UTF-8 emojis work cleanly.
+    const relayRes = await fetch('/api/notify', {
       method: 'POST',
-      headers: {
-        Title: title,
-        Priority: priority,
-        Tags: 'rocket,bell',
-      },
-      body: message,
+      headers: { 'Content-Type': 'application/json' },
+      body: jsonBody,
     });
-    if (!res.ok) return { ok: false, error: `Push server returned HTTP ${res.status}` };
+
+    if (relayRes.status !== 404 && relayRes.status !== 405) {
+      const data = (await relayRes.json().catch(() => null)) as { ok?: boolean; error?: string } | null;
+      if (relayRes.ok && data?.ok !== false) return { ok: true };
+      return { ok: false, error: data?.error ?? `Push relay returned HTTP ${relayRes.status}` };
+    }
+
+    // 2. Fallback to root JSON endpoint (still zero non-ISO-8859-1 headers)
+    const directRes = await fetch('https://ntfy.sh/', {
+      method: 'POST',
+      body: jsonBody,
+    });
+    if (!directRes.ok) {
+      return { ok: false, error: `Push server returned HTTP ${directRes.status}` };
+    }
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Network error' };
